@@ -18,6 +18,7 @@ use shell::puts;
 
 mod task;
 mod trap;
+mod mm;
 
 global_asm!(
     r#"
@@ -37,6 +38,7 @@ _start:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn kernel_main() -> ! {
+    mm::init();
     let base = match virtio::find_block_device() {
         Some(base) => base,
         None => {
