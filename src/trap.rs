@@ -150,13 +150,6 @@ pub fn start_timer() {
     set_timer(read_time() + TICK_INTERVAL);
 }
 
-pub fn stop_timer() {
-    disable_irq();
-    unsafe {
-        asm!("csrc sie, {}", in(reg) 1usize << 5);
-    }
-}
-
 #[unsafe(no_mangle)]
 extern "C" fn trap_handler(scause: usize) {
     if scause == SCAUSE_S_TIMER {

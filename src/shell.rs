@@ -2,7 +2,7 @@ use core::ptr::{read_volatile, write_volatile};
 
 use crate::fat12::{Fat12, to_83};
 
-use crate::task::{SchedPolicy, Semaphore, ps, sched, sync};
+use crate::task::{Semaphore, ps, sched, sync};
 use crate::trap::{irq_restore, irq_save};
 
 const RESET: &str = "\x1b[0m";
@@ -773,7 +773,7 @@ pub fn run(fs: &mut Fat12<'_>) {
             b"help" => {
                 puts("help   - show commands\n");
                 puts("ps     - list tasks\n");
-                puts("sched  - run scheduler (prio|rr)\n");
+                puts("sched  - run scheduler\n");
                 puts("sync   - run producer/consumer\n");
                 puts("browse - open file browser\n");
                 puts("dir    - list directory\n");
@@ -787,13 +787,9 @@ pub fn run(fs: &mut Fat12<'_>) {
             b"ps" => {
                 ps();
             }
-            b"sched" => match arg {
-                b"prio" => sched(SchedPolicy::Prio),
-                b"rr" | b"" => sched(SchedPolicy::Rr),
-                _ => {
-                    puts("Usage: sched [prio|rr]\n");
-                }
-            },
+            b"sched" => {
+                sched();
+            }
             b"sync" => {
                 sync();
             }

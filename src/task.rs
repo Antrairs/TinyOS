@@ -50,22 +50,16 @@ impl Tcb {
     }
 }
 
-#[derive(Copy, Clone, PartialEq)]
-pub enum SchedPolicy {
-    Prio,
-    Rr,
-}
-
-struct PrioBitmap {
+struct ReadyQueue {
     rdy_mask: u64,
-    prio_tid: [Option<usize>; 64],
+    queues: [RingQueue; 64],
 }
 
-impl PrioBitmap {
+impl ReadyQueue {
     const fn new() -> Self {
         Self {
             rdy_mask: 0,
-            prio_tid: [None; 64],
+           queues: [RingQueue::new(); 64],
         }
     }
 
@@ -74,17 +68,19 @@ impl PrioBitmap {
         if p >= 64 {
             return;
         }
+        self.queues[p].push(tid);
         self.rdy_mask |= 1u64 << p;
-        self.prio_tid[p] = Some(tid);
     }
 
-    fn remove(&mut self, prio: u8) {
+    fn remove(&mut self, tid: usize, prio: u8) {
         let p = prio as usize;
         if p >= 64 {
             return;
         }
-        self.rdy_mask &= !(1u64 << p);
-        self.prio_tid[p] = None;
+        self.queues[p].remove(tid);
+        if self.queues[p].len == 0 {
+            self.rdy_mask &= !(1u64 << p);
+        }
     }
 
     fn pop(&mut self) -> Option<usize> {
@@ -92,12 +88,15 @@ impl PrioBitmap {
             return None;
         }
         let p = self.rdy_mask.trailing_zeros() as usize;
-        let tid = self.prio_tid[p];
-        self.remove(p as u8);
+        let tid = self.queues[p].pop();
+        if self.queues[p].len == 0 {
+            self.rdy_mask &= !(1u64 << p);
+        }
         tid
     }
 }
 
+#[derive(Copy, Clone)]
 struct RingQueue {
     buf: [usize; MAX_TASKS],
     head: usize,
@@ -211,26 +210,22 @@ struct Kernel {
     used_mask: u32,
     current: Option<usize>,
     shell_sp: usize,
-    policy: SchedPolicy,
-    prio_q: PrioBitmap,
-    rr_q: RingQueue,
+    ready_q: ReadyQueue,
 }
 
 impl Kernel {
-    const fn new(policy: SchedPolicy) -> Self {
+    const fn new() -> Self {
         Self {
             tcbs: [Tcb::empty(); MAX_TASKS],
             used_mask: 0,
             current: None,
             shell_sp: 0,
-            policy,
-            prio_q: PrioBitmap::new(),
-            rr_q: RingQueue::new(),
+            ready_q: ReadyQueue::new(),
         }
     }
 }
 
-static mut KERNEL: Kernel = Kernel::new(SchedPolicy::Rr);
+static mut KERNEL: Kernel = Kernel::new();
 static mut STACKS: [Stack; MAX_TASKS] = [const { Stack([0; STACK_SIZE]) }; MAX_TASKS];
 
 global_asm!(
@@ -303,30 +298,15 @@ fn init_stack(tid: usize, entry: extern "C" fn(usize), arg: usize) -> usize {
 }
 
 fn ready_push(tid: usize, prio: u8) {
-    unsafe {
-        match KERNEL.policy {
-            SchedPolicy::Prio => (*(&raw mut KERNEL.prio_q)).push(tid, prio),
-            SchedPolicy::Rr => (*(&raw mut KERNEL.rr_q)).push(tid),
-        }
-    }
+    unsafe { (*(&raw mut KERNEL.ready_q)).push(tid, prio) };
 }
 
 fn ready_pop() -> Option<usize> {
-    unsafe {
-        match KERNEL.policy {
-            SchedPolicy::Prio => (*(&raw mut KERNEL.prio_q)).pop(),
-            SchedPolicy::Rr => (*(&raw mut KERNEL.rr_q)).pop(),
-        }
-    }
+    unsafe { (*(&raw mut KERNEL.ready_q)).pop() }
 }
 
 fn ready_remove(tid: usize, prio: u8) {
-    unsafe {
-        match KERNEL.policy {
-            SchedPolicy::Prio => (*(&raw mut KERNEL.prio_q)).remove(prio),
-            SchedPolicy::Rr => (*(&raw mut KERNEL.rr_q)).remove(tid),
-        }
-    }
+    unsafe { (*(&raw mut KERNEL.ready_q)).remove(tid, prio) };
 }
 
 fn task_create(
@@ -538,7 +518,7 @@ extern "C" fn heartbeat_task(beats: usize) {
 
 pub fn start_os(entry: extern "C" fn(usize), arg: usize) -> ! {
     unsafe {
-        KERNEL = Kernel::new(SchedPolicy::Prio);
+        KERNEL = Kernel::new();
         UART_LOCK = Semaphore::new(1);
     }
     task_create("Shell", entry, 10, arg);
@@ -548,15 +528,14 @@ pub fn start_os(entry: extern "C" fn(usize), arg: usize) -> ! {
     loop {}
 }
 
-pub fn sched(policy: SchedPolicy) {
+pub fn sched() {
     let saved = irq_save();
     unsafe {
-        KERNEL.policy = policy;
         DONE_SEM = Semaphore::new(0);
     }
     task_create("Worker1", worker_task, 1, 2);
-    task_create("Worker2", worker_task, 2, 3);
-    task_create("Worker3", worker_task, 3, 2);
+    task_create("Worker2", worker_task, 1, 3);
+    task_create("Worker3", worker_task, 2, 2);
     task_create("HeartBeat", heartbeat_task, 0, 4);
     irq_restore(saved);
 
@@ -650,7 +629,6 @@ extern "C" fn consumer_task(count: usize) {
 pub fn sync() {
     let saved = irq_save();
     unsafe {
-        KERNEL.policy = SchedPolicy::Prio;
         CHAN = BoundedBuf::new();
         DONE_SEM = Semaphore::new(0);
     }
