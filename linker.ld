@@ -18,6 +18,7 @@ SECTIONS
     {
         __rodata_start = .;
         *(.rodata .rodata.*)
+        . = ALIGN(4096);
         __rodata_end = .;
     }
 

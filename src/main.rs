@@ -38,7 +38,8 @@ _start:
 
 #[unsafe(no_mangle)]
 pub extern "C" fn kernel_main() -> ! {
-    mm::init();
+    trap::init_trap();
+    mm::mm_init();
     let base = match virtio::find_block_device() {
         Some(base) => base,
         None => {

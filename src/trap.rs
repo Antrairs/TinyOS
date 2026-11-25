@@ -2,7 +2,7 @@ use core::arch::{asm, global_asm};
 use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::shell::uart_isr;
+use crate::shell::{puts, uart_isr};
 
 const TICK_INTERVAL: u64 = 1_000_000;
 const SCAUSE_S_TIMER: usize = (1usize << 63) | 5;
@@ -140,11 +140,27 @@ pub fn init_uart_irq() {
     }
 }
 
+pub fn init_trap() {
+    unsafe {
+        let entry = __trap_entry as *const () as usize;
+        asm!("csrw stvec, {}", in(reg) entry);
+    }
+}
+
+fn print_hex(val: usize) {
+    const HEX: &[u8] = b"0123456789abcdef";
+    let mut buf = [0u8; 18];
+    buf[0] = b'0';
+    buf[1] = b'x';
+    for i in 0..16 {
+        buf[2 + i] = HEX[(val >> (60 - i * 4)) & 0xf];
+    }
+    puts(unsafe { core::str::from_utf8_unchecked(&buf) });
+}
+
 pub fn start_timer() {
     TICKS.store(0, Ordering::Relaxed);
     unsafe {
-        let entry = __trap_entry as usize;
-        asm!("csrw stvec, {}", in(reg) entry);
         asm!("csrs sie, {}", in(reg) 1usize << 5);
     }
     set_timer(read_time() + TICK_INTERVAL);
@@ -166,5 +182,26 @@ extern "C" fn trap_handler(scause: usize) {
                 }
             }
         }
+    } else {
+        let sepc: usize;
+        let stval: usize;
+        unsafe {
+            asm!("csrr {}, sepc", out(reg) sepc);
+            asm!("csrr {}, stval", out(reg) stval);
+        }
+        match scause {
+            12 => puts("\n[Instruction Page Fault]"),
+            13 => puts("\n[Load Page Fault]"),
+            15 => puts("\n[Store Page Fault]"),
+            _ => puts("\n[Trap]"),
+        }
+        puts(" scause=");
+        print_hex(scause);
+        puts(" sepc=");
+        print_hex(sepc);
+        puts(" stval=");
+        print_hex(stval);
+        puts("\n");
+        panic!("unhandled trap");
     }
 }
