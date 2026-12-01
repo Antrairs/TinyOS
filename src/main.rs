@@ -1,6 +1,8 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
 use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 
@@ -16,9 +18,9 @@ use crate::virtio::VirtioBlock;
 mod shell;
 use shell::puts;
 
+mod mm;
 mod task;
 mod trap;
-mod mm;
 
 global_asm!(
     r#"
